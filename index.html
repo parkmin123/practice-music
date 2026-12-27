@@ -24,14 +24,18 @@ button:focus-visible{outline:3px solid var(--pick);outline-offset:2px}
 svg{display:block;width:100%;max-width:380px;margin:auto;color:var(--ink)}
 #fb{min-height:4.5em;line-height:1.6;margin:10px 0}
 #next{width:100%;background:var(--pick);color:var(--on);border:0}
+#time{text-align:center;font-weight:700;color:var(--no);margin-top:6px}
 </style>
 </head>
 <body>
 <main>
 <h1>음정·음계 연습</h1>
 <div id="tabs" class="row" style="--n:2"></div>
+<div id="speed" class="row" style="--n:3"></div>
 <div id="score"><span id="pts"></span><button id="lv"></button></div>
 <div id="card"><div id="q"></div><svg id="staff" viewBox="0 0 300 170" role="img"></svg></div>
+<div id="time"></div>
+<svg id="piano" viewBox="0 0 300 100" role="img" aria-label="피아노 건반"></svg>
 <div id="play" class="row" style="--n:2"><button id="seq">▶ 차례로 듣기</button><button id="both">▶ 동시에 듣기</button></div>
 <div id="ans"></div>
 <div id="fb" aria-live="polite"></div>
@@ -118,13 +122,13 @@ const noteButtons=()=>{
 let ac,playing=[];
 function sound(together){
   playing.forEach(o=>o.stop());playing=[];
-  if(mode>1)return;
+  if(mode==2||mode==3||(mode>3&&!cur))return;
   try{
     ac=ac||new (window.AudioContext||window.webkitAudioContext)();
     ac.resume();
-    const ns=mode==0||done?[q.lo,q.hi]:[q.lo];
+    const ns=mode>3?cur:mode==0||done?[q.lo,q.hi]:[q.lo];
     ns.forEach((n,i)=>{
-      const t=ac.currentTime+0.05+(together?0:i*0.7);
+      const t=ac.currentTime+0.05+(together?0:i*(mode==5?0.45:0.7));
       const f=440*Math.pow(2,(midi(n)+12-69)/12);
       [[1,0.22],[2,0.06],[3,0.02]].forEach(([h,v])=>{
         const o=ac.createOscillator(),g=ac.createGain();
@@ -138,9 +142,78 @@ function sound(together){
     });
   }catch(e){}
 }
+let speed=0,tm,cur,iv=0,minor=false;
+function startTimer(){
+  if(!speed)return;
+  const end=Date.now()+speed*1000;
+  const tick=()=>{
+    const left=end-Date.now();
+    if(left<=0)check(true);
+    else $('time').textContent=`남은 시간 ${Math.ceil(left/1000)}초`;
+  };
+  tick();tm=setInterval(tick,100);
+}
+function piano(ns){
+  const s=$('piano');s.innerHTML='';
+  const add=(tag,at,text)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in at)e.setAttribute(k,at[k]);if(text)e.textContent=text;s.appendChild(e)};
+  const whites=[],blacks=[];
+  for(let i=0;i<15;i++){
+    const m=48+Math.floor(i/7)*12+S[i%7];
+    whites.push([m,i*20,20,98,92]);
+    if(i<14&&[0,1,3,4,5].includes(i%7))blacks.push([m+1,i*20+13,14,60,52]);
+  }
+  [[whites,'#fff','#222'],[blacks,'#222','#fff']].forEach(([keys,fill,ink])=>keys.forEach(([m,x,width,height,ty])=>{
+    const n=ns.find(n=>midi(n)==m);
+    add('rect',{x,y:1,width,height,rx:2,fill:n?'#f4b63f':fill,stroke:'#555'});
+    if(n)add('text',{x:x+width/2,y:ty,'font-size':8,'font-weight':700,'text-anchor':'middle',fill:'#111'},KO[n.d%7]+AC[n.a]);
+  }));
+}
+const IV=[['단2도',2,1],['장2도',2,2],['단3도',3,3],['장3도',3,4],['완전4도',4,5],['증4도',4,6],['완전5도',5,7],['단6도',6,8],['장6도',6,9],['단7도',7,10],['장7도',7,11],['완전8도',8,12]];
+function pairs(num,semi){
+  return [...Array(12).keys()].map(pc=>{
+    const c=[0,-1,1].flatMap(a=>S.map((v,i)=>({d:28+i,a})).filter(n=>midi(n)==48+pc));
+    const all=c.map(lo=>{const hi={d:lo.d+num-1,a:0};hi.a=midi(lo)+semi-midi(hi);return [lo,hi]});
+    return all.find(p=>Math.abs(p[1].a)<2)||all[0];
+  });
+}
+function choose(items,cols,on,active){
+  const g=document.createElement('div');g.className='row';g.style.setProperty('--n',cols);
+  items.forEach((label,i)=>{
+    const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',i===active);
+    b.onclick=()=>{[...g.children].forEach(c=>c.setAttribute('aria-pressed',c===b));on(i)};
+    g.appendChild(b);
+  });
+  $('ans').appendChild(g);
+}
+function show(ns,msg){cur=ns;piano(ns);$('fb').textContent=msg}
+function learn(){
+  cur=null;piano([]);
+  if(mode==4){
+    choose(IV.map(x=>x[0]),4,i=>{iv=i;next()},iv);
+    const [name,num,semi]=IV[iv], ps=pairs(num,semi);
+    choose(ps.map(([a,b])=>`${KO[a.d%7]}${AC[a.a]}–${KO[b.d%7]}${AC[b.a]}`),3,i=>{show(ps[i],`${nm(ps[i][0])} → ${nm(ps[i][1])}: ${name}, 반음 ${semi}개`);sound()});
+    $('fb').textContent=`${name}: 들어 볼 두 음을 고르세요.`;
+  }else{
+    choose(['장조','단조 (자연단음계)'],2,i=>{minor=i==1;next()},minor?1:0);
+    const ks=[0,1,2,3,4,5,6,7,-1,-2,-3,-4,-5,-6,-7];
+    choose(ks.map(k=>{const t=tonic(k,minor);return L[t.d%7]+AC[t.a]}),5,i=>{
+      const t={...tonic(ks[i],minor)};
+      if(midi(t)<48)t.d+=7;
+      const ns=(minor?[0,2,3,5,7,8,10,12]:[...S,12]).map((v,j)=>{const n={d:t.d+j,a:0};n.a=midi(t)+v-midi(n);return n});
+      show(ns,`${keyName(t,minor)}, ${sigText(ks[i])}: ${ns.map(n=>KO[n.d%7]+AC[n.a]).join(' ')}`);sound();
+    });
+    $('fb').textContent='으뜸음을 고르면 음계가 건반에 표시돼요.';
+  }
+}
 function next(){
-  $('play').style.display=mode<2?'grid':'none';
+  clearInterval(tm);$('time').textContent='';
+  const study=mode>3;
+  ['card','score','speed','time','next'].forEach(id=>$(id).style.display=study?'none':'');
+  $('piano').style.display=study?'':'none';
+  $('play').style.display=mode<2||study?'grid':'none';
+  $('both').style.display=mode==5?'none':'';
   sel={};done=false;$('ans').innerHTML='';$('fb').textContent='';
+  if(study){learn();return}
   if(mode<2){
     q=makeInterval();
     if(mode==0){
@@ -164,29 +237,29 @@ function next(){
       group('k',[1,2,3,4,5,6,7].map(n=>[-n,'♭'+n]),7);
     }
   }
-  draw();
+  draw();startTimer();
 }
-function check(){
+function check(out){
   let ok,info;
   if(mode<2){
-    if(mode==0){if(sel.q===undefined||sel.n===undefined)return;ok=sel.q===q.name&&sel.n===q.num}
-    else{if(sel.l===undefined||sel.a===undefined)return;ok=sel.l===q.hi.d%7&&sel.a===q.hi.a}
+    if(mode==0){if(!out&&(sel.q===undefined||sel.n===undefined))return;ok=sel.q===q.name&&sel.n===q.num}
+    else{if(!out&&(sel.l===undefined||sel.a===undefined))return;ok=sel.l===q.hi.d%7&&sel.a===q.hi.a}
     info=`${nm(q.lo)} → ${nm(q.hi)}: ${q.name} ${q.num}도<br>음이름을 ${q.num}개 세면 도수, 반음 ${q.semi}개이므로 ${q.name}음정이에요.`;
   }else{
-    if(mode==2){if(sel.l===undefined||sel.a===undefined)return;ok=sel.l===q.t.d%7&&sel.a===q.t.a}
+    if(mode==2){if(!out&&(sel.l===undefined||sel.a===undefined))return;ok=sel.l===q.t.d%7&&sel.a===q.t.a}
     else ok=sel.k===q.k;
     const tip=q.k>0?'장조 으뜸음은 마지막 ♯의 바로 윗음':q.k<-1?'장조 으뜸음은 끝에서 두 번째 ♭':q.k==-1?'♭ 1개는 F 장조':'조표가 없으면 C 장조';
     info=`${keyName(q.t,q.m)}: ${sigText(q.k)}<br>${tip}${q.m?', 단조는 거기서 단3도 아래':''}예요.`;
   }
-  done=true;total++;if(ok){right++;streak++}else streak=0;
-  $('fb').innerHTML=`<b style="color:var(--${ok?'ok':'no'})">${ok?'정답':'오답'}</b><br>${info}`;
+  clearInterval(tm);$('time').textContent='';done=true;total++;if(ok){right++;streak++}else streak=0;
+  $('fb').innerHTML=`<b style="color:var(--${ok?'ok':'no'})">${ok?'정답':out?'시간 초과 (오답)':'오답'}</b><br>${info}`;
   draw();score();sound();
 }
 function score(){
   $('pts').textContent=`정답 ${right}/${total}, 연속 ${streak}`;
   $('lv').textContent=easy?'난이도: 기본':'난이도: 심화';
 }
-['음정 읽기','음 쌓기','조표 → 으뜸음','으뜸음 → 조표'].forEach((t,i)=>{
+['음정 읽기','음 쌓기','조표 → 으뜸음','으뜸음 → 조표','음정 듣기','음계 건반'].forEach((t,i)=>{
   const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',i==0);
   b.onclick=()=>{mode=i;[...$('tabs').children].forEach((c,j)=>c.setAttribute('aria-pressed',i==j));next();sound()};
   $('tabs').appendChild(b);
@@ -195,6 +268,11 @@ $('lv').onclick=()=>{easy=!easy;score();next();sound()};
 $('next').onclick=()=>{next();sound()};
 $('seq').onclick=()=>sound(false);
 $('both').onclick=()=>sound(true);
+[['스피드 끔',0],['5초',5],['10초',10]].forEach(([label,v])=>{
+  const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',v==0);
+  b.onclick=()=>{speed=v;[...$('speed').children].forEach(c=>c.setAttribute('aria-pressed',c===b));next();sound()};
+  $('speed').appendChild(b);
+});
 score();next();
 </script>
 </body>
